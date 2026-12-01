@@ -73,3 +73,19 @@ export const publicReadLimiter = rateLimit({
     });
   },
 });
+
+export const narrationLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  passOnStoreError: false,
+  store: createRedisRateLimitStore("rekonekt:rate-limit:narration:"),
+  handler: (_req, res) => {
+    res.status(429).json({
+      code: "RATE_LIMITED",
+      message: "Too many narration requests. Please wait a moment and try again.",
+      data: null,
+    });
+  },
+});

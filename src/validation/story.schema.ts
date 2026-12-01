@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // The kinds of story. To add a new one, add it here and in the frontend's
-// features/stories/categories.ts (no database change is needed).
+// features/stories/categories.ts. no need to change the database
 export const STORY_CATEGORIES = [
   "mythology",
   "folklore",
@@ -11,12 +11,9 @@ export const STORY_CATEGORIES = [
   "tradition",
 ] as const;
 
-// These words are already used by story routes, so a story cannot use them as a slug.
 const RESERVED_SLUGS = ["did-you-know", "admin", "sections"];
 
 export const createStorySchema = z.object({
-  // Leave it out for a standalone story (mythology, folklore...) that
-  // does not belong to an exhibition chapter.
   sectionId: z
     .number()
     .int("Section ID must be an integer")
@@ -58,7 +55,7 @@ export const createStorySchema = z.object({
     })
     .optional(),
 
-  // One or two sentences pulled from the story. Shown on the home page.
+  // One or two sentences pulled from the story.
   didYouKnow: z
     .string()
     .min(10, "Did you know must be at least 10 characters")

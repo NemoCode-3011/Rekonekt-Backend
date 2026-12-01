@@ -17,6 +17,7 @@ The API powering **REKÒ**, a digital museum for exploring Nigerian history, cul
 - Exhibitions, sections, stories, people, places, events, artifacts, and experiences
 - Sources, relationships, search, bookmarks, notes, and learning progress
 - Media upload support
+- Exhibition section narration using ElevenLabs, with generated audio cached in Cloudflare R2
 - PostgreSQL-backed application data and Redis-backed session/OTP support
 - Health endpoint and interactive API documentation
 
@@ -105,11 +106,18 @@ The checked-in [`.env.example`](./.env.example) lists the configuration keys use
 | `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL` | S3-compatible media storage |
 | `GOOGLE_CLIENT_ID` | Google sign-in configuration |
 | `SMTP_USER`, `SMTP_PASSWORD` | SMTP email delivery |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Optional exhibition narration; keep the API key server-side |
 | `SIGNUP_LIMIT`, `SIGNIN_LIMIT`, `GOOGLE_AUTH_LIMIT`, `OTP_VERIFY_LIMIT`, `OTP_RESEND_LIMIT`, `PASSWORD_RESET_REQUEST_LIMIT`, `PASSWORD_RESET_LIMIT`, `PASSWORD_CHANGE_LIMIT`, `ADMIN_SETUP_LIMIT` | Optional per-IP limits for each authentication action (requests per 15 minutes) |
 | `AUTH_LIMIT` | Optional fallback limit for authentication actions when no action-specific limit is set |
 | `PUBLIC_READ_LIMIT` | Optional public GET request limit per IP per minute |
 
 External-service credentials are only needed for the integrations you configure. Use the exact environment names in `.env.example` and never put secrets in source control.
+
+### Exhibition narration
+
+`GET /exhibitions/:slug/narration/:sectionId` prepares narration for a published exhibition section. It reads the section introduction and its published stories, artifacts, and events, then returns public R2 audio URLs in `data.audioUrls`. Play those URLs in order; when they finish, request the next section's narration endpoint to continue through the exhibition. Repeated requests for unchanged text and voice reuse the cached audio.
+
+This feature requires `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and the existing R2 environment variables. Requests are limited to 20 per IP per minute. A section with more than 20,000 characters of narration text returns `413 NARRATION_SECTION_TOO_LONG`.
 
 State-changing browser requests must send an `Origin` matching `CLIENT_URL`. Requests without an `Origin` header remain supported for server-to-server clients.
 

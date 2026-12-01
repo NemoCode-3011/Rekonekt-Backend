@@ -11,11 +11,18 @@ import { verifyUser } from "../middleware/auth.middleware";
 import { createExhibitionController } from "../controller/exhibitions.controller";
 import {deleteExhibitionController} from "../controller/exhibitions.controller"
 import { requireRole } from "../middleware/authorize";
+import { getSectionNarrationController } from "../controller/narration.controller";
+import { narrationLimiter } from "../middleware/rateLimit.middleware";
 
 const router = Router();
 
 router.get("/", getPublishedExhibitionsController);
 router.get("/admin",verifyUser,requireRole("admin", "super admin"),getAdminExhibitionsController,);
+router.get(
+  "/:slug/narration/:sectionId",
+  narrationLimiter,
+  getSectionNarrationController,
+);
 router.get("/:slug", getExhibitionBySlugController);
 router.post("/", verifyUser, requireRole("admin", "super admin"),createExhibitionController);
 router.patch("/:id/publish",verifyUser,requireRole("admin", "super admin"), publishExhibitionController);
