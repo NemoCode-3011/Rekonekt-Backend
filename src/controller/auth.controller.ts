@@ -32,6 +32,7 @@ import {
   sessionCookieOptions,
   clearSessionCookieOptions,
 } from "../utils/cookies";
+import { createSession } from "../utils/sessions";
 
 const authErrorStatus: Record<string, number> = {
   EMAIL_ALREADY_EXISTS: 409,
@@ -44,6 +45,7 @@ const authErrorStatus: Record<string, number> = {
   OTP_COOLDOWN: 429,
   OTP_DELIVERY_FAILED: 503,
   CURRENT_PASSWORD_INCORRECT: 400,
+  PASSWORD_REUSE: 400,
   USER_NOT_FOUND: 404,
   WRONG_SIGN_IN_PAGE: 403,
 };
@@ -232,8 +234,12 @@ export const createAdminController = async (req: Request, res: Response) => {
     return sendResponse(
       res,
       201,
-      "Admin created and password setup email sent",
-      results,
+      "Admin invitation sent successfully",
+      {
+        id: results.id,
+        name: results.name,
+        role: results.role,
+      },
     );
   } catch (error: any) {
     if (
@@ -269,8 +275,14 @@ export const setupAdminPasswordController = async (
 
     const { token, password } = validation.data;
     const admin = await setupAdminPasswordService(token, password);
+    const sessionId = await createSession(admin.id);
+    res.cookie("sessionId", sessionId, sessionCookieOptions);
 
-    return sendResponse(res, 200, "Admin password set successfully", admin);
+    return sendResponse(res, 200, "Admin password set successfully", {
+      id: admin.id,
+      name: admin.name,
+      role: admin.role,
+    });
   } catch (error: any) {
     if (error.message === "Invalid or expired setup link") {
       return sendResponse(res, 400, error.message);

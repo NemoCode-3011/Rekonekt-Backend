@@ -5,7 +5,10 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
-import type { OtpEmailPurpose } from "../src/utils/email";
+import {
+  sendAdminSetupEmail,
+  type OtpEmailPurpose,
+} from "../src/utils/email";
 
 interface User {
   id: number;
@@ -114,6 +117,7 @@ const runAuthApi = async (t: TestContext) => {
     updateUserPasswordByIdQuery,
     updateUserPasswordQuery,
     updateUserVerifiedQuery,
+    setupAdminPasswordQuery,
   } =
     require("../src/model/auth.queries") as typeof import("../src/model/auth.queries");
   const originalQuery = pool.query;
@@ -187,6 +191,19 @@ const runAuthApi = async (t: TestContext) => {
       };
     }
 
+    if (query === setupAdminPasswordQuery) {
+      const user = [...state.users.values()].find(
+        (candidate) => candidate.id === Number(values[1]),
+      );
+      if (!user || user.role !== "admin") return { rows: [] };
+      user.password = String(values[0]);
+      return {
+        rows: [
+          { id: user.id, name: user.name, email: user.email, role: user.role },
+        ],
+      };
+    }
+
     throw new Error(`Unexpected query: ${query}`);
   };
 
@@ -196,6 +213,12 @@ const runAuthApi = async (t: TestContext) => {
     "get",
     async (key: string) => state.redis.get(key) ?? null,
   );
+  t.mock.method(redisClient, "getDel", async (key: string) => {
+    const value = state.redis.get(key) ?? null;
+    state.redis.delete(key);
+    state.redisExpiry.delete(key);
+    return value;
+  });
   t.mock.method(
     redisClient,
     "set",
@@ -245,8 +268,24 @@ const runAuthApi = async (t: TestContext) => {
       options: { keys: string[]; arguments: string[] },
     ) => {
       const [codeKey, attemptsKey] = options.keys;
-      const [maxAttempts, ttl, digest] = options.arguments;
+      const [maxAttempts, ttl, digest, consume] = options.arguments;
       if (!state.redis.has(codeKey)) return [-1, 0];
+      const currentAttempts = state.attempts.get(attemptsKey) ?? 0;
+      if (currentAttempts >= Number(maxAttempts)) {
+        state.redis.delete(codeKey);
+        state.redis.delete(attemptsKey);
+        return [-2, 0];
+      }
+      if (state.redis.get(codeKey) === digest) {
+        if (consume !== "0") {
+          state.redis.delete(codeKey);
+          state.redis.delete(attemptsKey);
+          state.redisExpiry.delete(codeKey);
+          state.redisExpiry.delete(attemptsKey);
+        }
+        return [1, 0];
+      }
+
       const attempts = (state.attempts.get(attemptsKey) ?? 0) + 1;
       state.attempts.set(attemptsKey, attempts);
       if (attempts > Number(maxAttempts)) {
@@ -258,14 +297,7 @@ const runAuthApi = async (t: TestContext) => {
         state.redis.set(attemptsKey, String(attempts));
         state.redisExpiry.set(attemptsKey, Date.now() + Number(ttl) * 1000);
       }
-      if (state.redis.get(codeKey) !== digest) {
-        return [0, Number(maxAttempts) - attempts];
-      }
-      state.redis.delete(codeKey);
-      state.attempts.delete(attemptsKey);
-      state.redisExpiry.delete(codeKey);
-      state.redisExpiry.delete(attemptsKey);
-      return [1, 0];
+      return [0, Number(maxAttempts) - attempts];
     },
   );
   t.mock.method(redisClient, "scanIterator", async function* () {
@@ -364,6 +396,41 @@ const readBody = async (response: Response) =>
 
 const responseCookie = (response: Response) =>
   response.headers.get("set-cookie")?.split(";")[0] ?? "";
+
+test("admin setup email does not show the sign-in address in its message", async (t) => {
+  const previousEnvironment = {
+    BREVO_API_KEY: process.env.BREVO_API_KEY,
+    EMAIL_FROM: process.env.EMAIL_FROM,
+  };
+  process.env.BREVO_API_KEY = "test-key";
+  process.env.EMAIL_FROM = "test@example.com";
+  let emailBody: { to: Array<{ email: string }>; htmlContent: string; textContent: string } | undefined;
+
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      emailBody = JSON.parse(String(init?.body));
+      return new Response("{}", { status: 201 });
+    },
+  );
+  t.after(() => {
+    for (const [key, value] of Object.entries(previousEnvironment)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  await sendAdminSetupEmail(
+    "New Admin",
+    "new-admin@example.com",
+    "https://reko.example/admin/setup-password?token=one-time-token",
+  );
+
+  assert.equal(emailBody?.to[0].email, "new-admin@example.com");
+  assert.doesNotMatch(emailBody!.htmlContent, /new-admin@example\.com/);
+  assert.doesNotMatch(emailBody!.textContent, /new-admin@example\.com/);
+});
 
 test("auth registration, OTP, recovery, session isolation, and password changes", async (t) => {
   const api = await runAuthApi(t);
@@ -556,6 +623,21 @@ test("auth registration, OTP, recovery, session isolation, and password changes"
       assert.equal(wrongPurpose.status, 400);
       assert.equal((await readBody(wrongPurpose)).code, "OTP_EXPIRED");
 
+      const reusedPassword = await api.request("/auth/reset-password", {
+        method: "POST",
+        body: {
+          email: verificationEmail,
+          otp: recovery.otp,
+          newPassword: originalPassword,
+        },
+      });
+      assert.equal(reusedPassword.status, 400);
+      assert.equal((await readBody(reusedPassword)).code, "PASSWORD_REUSE");
+      assert.equal(
+        api.state.redis.has(otpKey("password-reset", verificationEmail)),
+        true,
+      );
+
       const reset = await api.request("/auth/reset-password", {
         method: "POST",
         body: {
@@ -566,6 +648,10 @@ test("auth registration, OTP, recovery, session isolation, and password changes"
       });
       assert.equal(reset.status, 200);
       assert.equal((await readBody(reset)).code, "PASSWORD_RESET");
+      assert.equal(
+        api.state.redis.has(otpKey("password-reset", verificationEmail)),
+        false,
+      );
 
       const staleSession = await api.request("/auth/me", {
         cookie: oldSession,
@@ -576,6 +662,51 @@ test("auth registration, OTP, recovery, session isolation, and password changes"
         body: { email: verificationEmail, password: originalPassword },
       });
       assert.equal(oldPassword.status, 401);
+    },
+  );
+
+  await t.test(
+    "admin password setup switches the browser to the invited admin",
+    async () => {
+      const invitedAdmin = await api.addUser(
+        "invited-admin@example.com",
+        "TemporaryPass123!",
+      );
+      invitedAdmin.role = "admin";
+      const installer = await api.addUser(
+        "installer@example.com",
+        "InstallerPass123!",
+      );
+      installer.role = "super admin";
+
+      const setupToken = "one-time-admin-setup-token-123456";
+      const tokenDigest = createHash("sha256").update(setupToken).digest("hex");
+      api.state.redis.set(`admin-setup:${tokenDigest}`, String(invitedAdmin.id));
+      api.state.redis.set(
+        "session:installer-session",
+        JSON.stringify({ userId: installer.id }),
+      );
+
+      const setup = await api.request("/auth/admin/setup-password", {
+        method: "POST",
+        cookie: "sessionId=installer-session",
+        body: { token: setupToken, password: "InvitedAdminPass123!" },
+      });
+      assert.equal(setup.status, 200);
+      const setupBody = await readBody(setup);
+      assert.equal(setupBody.data?.role, "admin");
+      assert.equal(setupBody.data?.email, undefined);
+
+      const invitedCookie = responseCookie(setup);
+      assert.notEqual(invitedCookie, "sessionId=installer-session");
+      const invitedUser = await api.request("/auth/me", {
+        cookie: invitedCookie,
+      });
+      const installerUser = await api.request("/auth/me", {
+        cookie: "sessionId=installer-session",
+      });
+      assert.equal((await readBody(invitedUser)).data?.email, invitedAdmin.email);
+      assert.equal((await readBody(installerUser)).data?.email, installer.email);
     },
   );
 
@@ -623,6 +754,17 @@ test("auth registration, OTP, recovery, session isolation, and password changes"
         },
       });
       assert.equal(wrongPassword.status, 400);
+
+      const reusedPassword = await api.request("/auth/change-password", {
+        method: "POST",
+        cookie: aliceSecondCookie,
+        body: {
+          currentPassword: "ResetPass123!",
+          newPassword: "ResetPass123!",
+        },
+      });
+      assert.equal(reusedPassword.status, 400);
+      assert.equal((await readBody(reusedPassword)).code, "PASSWORD_REUSE");
 
       api.state.redis.set("session:malformed-revoke", "not-json");
       const changed = await api.request("/auth/change-password", {

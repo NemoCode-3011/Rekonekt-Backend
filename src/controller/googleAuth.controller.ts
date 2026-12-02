@@ -12,9 +12,9 @@ export const googleAuthController = async (req: Request, res: Response) => {
       return sendResponse(res, 400, validation.error.issues[0].message);
     }
 
-    const { credential, mode } = validation.data;
+    const { credential } = validation.data;
 
-    const result = await authenticateWithGoogle(credential, mode);
+    const result = await authenticateWithGoogle(credential);
 
     res.cookie("sessionId", result.sessionId, sessionCookieOptions);
 
@@ -25,14 +25,6 @@ export const googleAuthController = async (req: Request, res: Response) => {
       result.user,
     );
   } catch (error: any) {
-    if (error.message === "NO_ACCOUNT") {
-      return sendResponse(
-        res,
-        404,
-        "No account found for this Google email. Please sign up first.",
-      );
-    }
-
     if (error.message === "Staff accounts cannot use Google sign-in") {
       return sendResponse(res, 403, error.message);
     }

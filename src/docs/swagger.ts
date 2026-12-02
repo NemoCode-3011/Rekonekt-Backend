@@ -151,7 +151,10 @@ const options = {
             },
           },
           responses: {
-            200: { description: "Admin password set successfully" },
+            200: {
+              description:
+                "Admin password set successfully; the session cookie now belongs to the invited admin.",
+            },
             400: { description: "Invalid or expired setup link" },
           },
         },
@@ -249,7 +252,8 @@ const options = {
               ...authResponseContent,
             },
             400: {
-              description: "INVALID_OTP, OTP_EXPIRED, or VALIDATION_ERROR",
+              description:
+                "INVALID_OTP, OTP_EXPIRED, PASSWORD_REUSE, or VALIDATION_ERROR",
               ...authResponseContent,
             },
             429: {
@@ -2347,6 +2351,8 @@ const options = {
         post: {
           tags: ["Authentication"],
           summary: "Authenticate with Google",
+          description:
+            "A verified Google identity without an existing account automatically creates a visitor account. Staff accounts remain invite-only.",
           requestBody: {
             required: true,
             content: {
@@ -2366,7 +2372,8 @@ const options = {
           },
           responses: {
             200: {
-              description: "Google authentication successful",
+              description:
+                "Google authentication successful; a visitor account is created if needed",
             },
             401: {
               description: "Google authentication failed",

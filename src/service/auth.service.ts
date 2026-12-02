@@ -82,6 +82,7 @@ const checkOtp = async (
   purpose: OtpPurpose,
   email: string,
   otp: string,
+  consume = true,
 ): Promise<OtpCheckResult> => {
   const digest = createHash("sha256").update(otp).digest("hex");
   const result = await redisClient.eval(
@@ -90,7 +91,18 @@ const checkOtp = async (
       if not stored then
         return {-1, 0}
       end
-      local attempts = redis.call("INCR", KEYS[2])
+      local attempts = tonumber(redis.call("GET", KEYS[2]) or "0")
+      if attempts >= tonumber(ARGV[1]) then
+        redis.call("DEL", KEYS[1], KEYS[2])
+        return {-2, 0}
+      end
+      if stored == ARGV[3] then
+        if ARGV[4] == "1" then
+          redis.call("DEL", KEYS[1], KEYS[2])
+        end
+        return {1, 0}
+      end
+      attempts = redis.call("INCR", KEYS[2])
       if attempts == 1 then
         redis.call("EXPIRE", KEYS[2], tonumber(ARGV[2]))
       end
@@ -98,15 +110,16 @@ const checkOtp = async (
         redis.call("DEL", KEYS[1], KEYS[2])
         return {-2, 0}
       end
-      if stored and stored == ARGV[3] then
-        redis.call("DEL", KEYS[1], KEYS[2])
-        return {1, 0}
-      end
       return {0, tonumber(ARGV[1]) - attempts}
     `,
     {
       keys: [codeKey(purpose, email), attemptsKey(purpose, email)],
-      arguments: [String(MAX_OTP_ATTEMPTS), String(OTP_TTL_SECONDS), digest],
+      arguments: [
+        String(MAX_OTP_ATTEMPTS),
+        String(OTP_TTL_SECONDS),
+        digest,
+        consume ? "1" : "0",
+      ],
     },
   );
   if (!Array.isArray(result) || result.length !== 2) {
@@ -118,6 +131,50 @@ const checkOtp = async (
   if (status === -1) return { status: "expired" };
   if (status === -2) return { status: "attempts-exceeded" };
   return { status: "incorrect", attemptsRemaining };
+};
+
+const ensureOtpValid = (
+  otpResult: OtpCheckResult,
+  nextStep: string,
+  requiresVerification = false,
+) => {
+  if (otpResult.status === "valid") return;
+
+  const verificationDetails = requiresVerification
+    ? { requiresVerification: true }
+    : {};
+
+  if (otpResult.status === "expired") {
+    throw new AuthServiceError(
+      "OTP_EXPIRED",
+      "The code expired or was not found",
+      {
+        otpExpired: true,
+        canRequestOtp: true,
+        nextStep,
+        ...verificationDetails,
+      },
+    );
+  }
+  if (otpResult.status === "attempts-exceeded") {
+    throw new AuthServiceError(
+      "OTP_ATTEMPTS_EXCEEDED",
+      "Too many incorrect codes. Request a new code to continue.",
+      {
+        otpExpired: false,
+        attemptsRemaining: 0,
+        canRequestOtp: true,
+        nextStep,
+        ...verificationDetails,
+      },
+    );
+  }
+
+  throw new AuthServiceError("INVALID_OTP", "The code is incorrect", {
+    otpExpired: false,
+    attemptsRemaining: otpResult.attemptsRemaining,
+    ...verificationDetails,
+  });
 };
 
 const clearOtp = async (purpose: OtpPurpose, email: string) => {
@@ -279,38 +336,7 @@ export const verifyOtpService = async (data: {
   const email = cleanEmail(data.email);
 
   const otpResult = await checkOtp("verification", email, data.otp);
-  if (otpResult.status === "expired") {
-    throw new AuthServiceError(
-      "OTP_EXPIRED",
-      "The code expired or was not found",
-      {
-        otpExpired: true,
-        requiresVerification: true,
-        canRequestOtp: true,
-        nextStep: "resend-otp",
-      },
-    );
-  }
-  if (otpResult.status === "attempts-exceeded") {
-    throw new AuthServiceError(
-      "OTP_ATTEMPTS_EXCEEDED",
-      "Too many incorrect codes. Request a new code to continue.",
-      {
-        otpExpired: false,
-        attemptsRemaining: 0,
-        requiresVerification: true,
-        canRequestOtp: true,
-        nextStep: "resend-otp",
-      },
-    );
-  }
-  if (otpResult.status === "incorrect") {
-    throw new AuthServiceError("INVALID_OTP", "The code is incorrect", {
-      otpExpired: false,
-      attemptsRemaining: otpResult.attemptsRemaining,
-      requiresVerification: true,
-    });
-  }
+  ensureOtpValid(otpResult, "resend-otp", true);
 
   const result = await pool.query(updateUserVerifiedQuery, [email]);
 
@@ -586,36 +612,26 @@ export const resetPasswordService = async (
   newPassword: string,
 ) => {
   const email = cleanEmail(rawEmail);
-  const otpResult = await checkOtp("password-reset", email, otp);
-  if (otpResult.status === "expired") {
+  ensureOtpValid(
+    await checkOtp("password-reset", email, otp, false),
+    "forgot-password",
+  );
+
+  const existingUser = (await pool.query(getUserByEmail, [email])).rows[0];
+  if (!existingUser) {
+    throw new AuthServiceError("USER_NOT_FOUND", "User not found");
+  }
+  if (await comparePassword(newPassword, existingUser.password)) {
     throw new AuthServiceError(
-      "OTP_EXPIRED",
-      "The code expired or was not found",
-      {
-        otpExpired: true,
-        canRequestOtp: true,
-        nextStep: "forgot-password",
-      },
+      "PASSWORD_REUSE",
+      "New password must be different from your current password.",
     );
   }
-  if (otpResult.status === "attempts-exceeded") {
-    throw new AuthServiceError(
-      "OTP_ATTEMPTS_EXCEEDED",
-      "Too many incorrect codes. Request a new code to continue.",
-      {
-        otpExpired: false,
-        attemptsRemaining: 0,
-        canRequestOtp: true,
-        nextStep: "forgot-password",
-      },
-    );
-  }
-  if (otpResult.status === "incorrect") {
-    throw new AuthServiceError("INVALID_OTP", "The code is incorrect", {
-      otpExpired: false,
-      attemptsRemaining: otpResult.attemptsRemaining,
-    });
-  }
+
+  ensureOtpValid(
+    await checkOtp("password-reset", email, otp),
+    "forgot-password",
+  );
 
   const hashedPassword = await hashPassword(newPassword);
 
@@ -686,6 +702,13 @@ export const changePasswordService = async (
     throw new AuthServiceError(
       "CURRENT_PASSWORD_INCORRECT",
       "Current password is incorrect",
+    );
+  }
+
+  if (await comparePassword(newPassword, result.rows[0].password)) {
+    throw new AuthServiceError(
+      "PASSWORD_REUSE",
+      "New password must be different from your current password.",
     );
   }
 

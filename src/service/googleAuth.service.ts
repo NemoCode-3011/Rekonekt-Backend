@@ -53,10 +53,7 @@ const linkGoogleToExistingUser = async (
   return linked.rows[0];
 };
 
-export const authenticateWithGoogle = async (
-  credential: string,
-  mode: "signin" | "signup",
-) => {
+export const authenticateWithGoogle = async (credential: string) => {
   const ticket = await googleClient.verifyIdToken({
     idToken: credential,
     audience: process.env.GOOGLE_CLIENT_ID,
@@ -92,10 +89,6 @@ export const authenticateWithGoogle = async (
 
   // 3. Brand new user
   if (!user) {
-    if (mode === "signin") {
-      throw new Error("NO_ACCOUNT");
-    }
-
     const newUser = await pool.query(createGoogleUserQuery, [
       name,
       email,

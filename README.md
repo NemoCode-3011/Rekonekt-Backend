@@ -145,10 +145,13 @@ The signup, sign-in, OTP, password-recovery, and password-change flows return `{
 | Verification resend cooldown | `429 OTP_COOLDOWN` | Check email or retry after `data.retryAfterSeconds`. |
 | OTP invalid, expired, or attempts exceeded | `400 INVALID_OTP`, `400 OTP_EXPIRED`, or `429 OTP_ATTEMPTS_EXCEEDED` | Correct the code or request a new one as indicated by `data.nextStep`. |
 | Password recovery requested | `200 PASSWORD_RESET_REQUEST_ACCEPTED` | Check email. The response is identical for unknown accounts and cooldowns to prevent enumeration. |
+| New password matches the current password | `400 PASSWORD_REUSE` | Choose a different password; the valid reset code remains usable until a successful reset or expiry. |
 | Password reset/change completed | `200 PASSWORD_RESET` or `200 PASSWORD_CHANGED` | Continue to sign in. |
 | Request rate limited | `429 RATE_LIMITED` | Retry after the response's rate-limit headers permit. |
 
 `otpSent: null` in resend and password-recovery responses means the API intentionally does not disclose whether an account exists or an email was sent. The resend cooldown remains shared in Redis.
+
+Google authentication creates a verified visitor account on first use when the Google email is verified. Existing visitor accounts can link Google sign-in, while staff accounts remain invite-only and cannot sign in through Google. Completing an admin invitation sets the browser session to that invited admin.
 
 ## Maintenance functionality
 
