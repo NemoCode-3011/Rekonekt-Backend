@@ -1,6 +1,13 @@
 # REKÒ Backend
 
-The API powering **REKÒ**, a digital museum for exploring Nigerian history, culture, and the stories shaping the present. It supports connected historical content and visitor learning tools, alongside administrative content management.
+REKÒ is a digital museum of Nigerian history. Visitors explore exhibitions, stories, people, places, events and artifacts, and follow the connections between them. The first exhibition covers the Benin Empire.
+
+REKÒ is one product split across two repositories:
+
+- **[Frontend](https://github.com/NemoCode-3011/Rekonekt-Frontend):** the React app visitors and admins use.
+- **Backend** (this repo): the Express API, PostgreSQL database, Redis and media storage behind it.
+
+**Live site:** https://reko-tan.vercel.app/
 
 ## Stack
 
@@ -8,7 +15,8 @@ The API powering **REKÒ**, a digital museum for exploring Nigerian history, cul
 - **Data:** PostgreSQL and Redis
 - **Validation and API docs:** Zod and Swagger / OpenAPI
 - **Media:** S3-compatible storage through Cloudflare R2
-- **Optional integrations:** Google sign-in and SMTP email delivery
+- **Email:** Brevo transactional email API
+- **Optional integrations:** Google sign-in and ElevenLabs narration
 
 ## Features
 
@@ -18,14 +26,15 @@ The API powering **REKÒ**, a digital museum for exploring Nigerian history, cul
 - Sources, relationships, search, bookmarks, notes, and learning progress
 - Media upload support
 - Exhibition section narration using ElevenLabs, with generated audio cached in Cloudflare R2
-- PostgreSQL-backed application data and Redis-backed session/OTP support
+- PostgreSQL-backed application data and Redis-backed sessions, verification codes and rate limits
+- Accent-insensitive search across people, places, events, artifacts and wonders
 - Health endpoint and interactive API documentation
 
-The authentication, persistence, media-upload, and admin workflows have been tested by the project author.
+Automated tests cover authentication, Google sign-in, rate limiting, request-origin checks, event relationships, YouTube media and narration. GitHub Actions builds the project and runs them on every push.
 
 ## Architecture
 
-Requests flow through **routes → controllers → services → models/SQL → PostgreSQL**. Middleware handles concerns such as authentication, authorization, and uploads. Redis supports short-lived verification data and session-related operations.
+Requests flow through **routes → controllers → services → models/SQL → PostgreSQL**. Middleware handles concerns such as authentication, authorization, and uploads. Redis holds sessions, short-lived verification codes and rate-limit counters. It is not used as a content cache.
 
 ```text
 src/
@@ -105,7 +114,7 @@ The checked-in [`.env.example`](./.env.example) lists the configuration keys use
 | `SUPER_ADMIN_NAME`, `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` | Initial admin seed configuration |
 | `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL` | S3-compatible media storage |
 | `GOOGLE_CLIENT_ID` | Google sign-in configuration |
-| `SMTP_USER`, `SMTP_PASSWORD` | SMTP email delivery |
+| `BREVO_API_KEY`, `EMAIL_FROM` | Email delivery through Brevo (verification codes, password resets, admin invites) |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Optional exhibition narration; keep the API key server-side |
 | `SIGNUP_LIMIT`, `SIGNIN_LIMIT`, `GOOGLE_AUTH_LIMIT`, `OTP_VERIFY_LIMIT`, `OTP_RESEND_LIMIT`, `PASSWORD_RESET_REQUEST_LIMIT`, `PASSWORD_RESET_LIMIT`, `PASSWORD_CHANGE_LIMIT`, `ADMIN_SETUP_LIMIT` | Optional per-IP limits for each authentication action (requests per 15 minutes) |
 | `AUTH_LIMIT` | Optional fallback limit for authentication actions when no action-specific limit is set |
@@ -162,7 +171,7 @@ The backend currently has no maintenance endpoint or maintenance action. No main
 ```sh
 npm run dev          # Run the development server
 npm run build        # Compile TypeScript
-npm test             # Run the API regression tests
+npm test             # Run the API tests
 npm start            # Run the compiled server
 npm run migrate      # Initialize/update the database schema
 npm run seed         # Create the initial super-admin account
