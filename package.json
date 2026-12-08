@@ -8,7 +8,7 @@
     "build": "tsc && tsc-alias -p tsconfig.json",
     "test": "tsx --test tests/auth-stabilization.test.ts tests/event-relationships.test.ts tests/youtube-media.test.ts tests/request-origin.test.ts tests/rate-limit.test.ts tests/narration.test.ts tests/google-auth.test.ts",
     "start": "node dist/src/server.js",
-    "migrate": "tsx scripts/migration.ts",
+    "migrate": "tsx src/scripts/migration.ts",
     "seed": "tsx src/database/seed.ts",
     "seed:benin": "node --env-file=.env seed-benin.mjs",
     "seed:reading": "node --env-file=.env add-reading.mjs"
